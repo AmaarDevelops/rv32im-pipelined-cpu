@@ -6,7 +6,10 @@ module cpu_pipe (
     output logic [31:0] pc_out,
     output logic        halt,
     output logic        uart_we,
-    output logic [7:0]  uart_wdata
+    output logic [7:0]  uart_wdata,
+    input  logic        uart_rx_valid,
+    input  logic [7:0]  uart_rx_data,
+    output logic        uart_rx_read
 );
 
     // IF/ID
@@ -156,7 +159,6 @@ module cpu_pipe (
             default: alu_b_raw = rs2_val_ex;
         endcase
 
-        // Forwarded store data for sw (same fwd_b_ex selection)
         case (fwd_b_ex)
             2'b01: rs2_val_ex_fwd = alu_result_ex_mem;
             2'b10: rs2_val_ex_fwd = wb_data;
@@ -211,12 +213,28 @@ module cpu_pipe (
     logic [31:0] dmem_rdata;
     logic        is_uart_mem;
     logic        dmem_we_eff;
+    logic [31:0] mem_read_data;
 
     assign is_uart_mem = (alu_result_ex_mem[31:16] == 16'hFFFF);
     assign dmem_we_eff = mem_write_ex_mem && !is_uart_mem;
 
     assign uart_we     = ex_mem_valid && mem_write_ex_mem && is_uart_mem;
     assign uart_wdata  = rs2_val_ex_mem[7:0];
+
+    always_comb begin
+        if (is_uart_mem && mem_read_ex_mem) begin
+            case (alu_result_ex_mem[15:2])
+                14'h0001: mem_read_data = {24'b0, uart_rx_data};
+                14'h0002: mem_read_data = {31'b0, uart_rx_valid};
+                default:  mem_read_data = 32'b0;
+            endcase
+        end else begin
+            mem_read_data = dmem_rdata;
+        end
+    end
+
+    assign uart_rx_read = ex_mem_valid && mem_read_ex_mem && is_uart_mem &&
+                          (alu_result_ex_mem[15:2] == 14'h0001);
 
     dmem u_dmem (
         .clk   (clk),
@@ -298,7 +316,7 @@ module cpu_pipe (
 
             ex_mem_valid <= id_ex_valid;
             alu_result_ex_mem <= ex_result;
-            rs2_val_ex_mem <= rs2_val_ex_fwd;   // <-- forwarded store data
+            rs2_val_ex_mem <= rs2_val_ex_fwd;
             pc_plus4_ex <= pc_ex + 32'd4;
             rd_ex_mem <= rd_ex;
             reg_write_ex_mem <= reg_write_ex;
@@ -313,7 +331,7 @@ module cpu_pipe (
 
             mem_wb_valid <= ex_mem_valid;
             alu_result_mem <= alu_result_ex_mem;
-            dmem_rdata_mem <= dmem_rdata;
+            dmem_rdata_mem <= mem_read_data;
             pc_plus4_mem <= pc_plus4_ex;
             rd_mem <= rd_ex_mem;
             reg_write_mem <= reg_write_ex_mem;

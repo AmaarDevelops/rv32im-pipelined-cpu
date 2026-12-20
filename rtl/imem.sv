@@ -10,14 +10,16 @@ module imem (
     assign instr = mem[addr[7:2]];
 
     initial begin
-        mem[0] = 32'hFFFF02B7;  // 0x00: li   x5, UART
-        mem[1] = 32'h04800313;  // 0x04: li   x6, 'H'
-        mem[2] = 32'h0062A023;  // 0x08: sw   x6, 0(x5)
-        mem[3] = 32'h04900313;  // 0x0C: li   x6, 'I'
-        mem[4] = 32'h0062A023;  // 0x10: sw   x6, 0(x5)
-        mem[5] = 32'h00A00313;  // 0x14: li   x6, '\n'
-        mem[6] = 32'h0062A023;  // 0x18: sw   x6, 0(x5)
-        mem[7] = 32'h0000006F;  // 0x1C: jal  x0, 0
+        mem[0] = 32'hFFFF02B7;  // 0x00: li   x5, UART_BASE
+        mem[1] = 32'h0082A383;  // 0x04: lw   x7, 8(x5)
+        mem[2] = 32'h0013F393;  // 0x08: andi x7, x7, 1
+        mem[3] = 32'hFE038CE3;  // 0x0C: beqz x7, poll
+        mem[4] = 32'h0042A303;  // 0x10: lw   x6, 4(x5)
+        mem[5] = 32'h0062A023;  // 0x14: sw   x6, 0(x5)
+        mem[6] = 32'h00A00413;  // 0x18: addi x8, x0, 10
+        mem[7] = 32'h00830463;  // 0x1C: beq  x6, x8, done
+        mem[8] = 32'hFE5FF06F;  // 0x20: j    poll
+        mem[9] = 32'h0000006F;  // 0x24: jal  x0, 0
     end
 
 endmodule
