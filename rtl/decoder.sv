@@ -2,7 +2,7 @@
 
 // ============================================================================
 // Module: decoder
-// RV32I base integer instruction decoder
+// RV32I + RV32M + Zicsr instruction decoder
 // ============================================================================
 
 module decoder (
@@ -20,6 +20,8 @@ module decoder (
     output logic [1:0]  alu_a_sel,
     output logic        alu_b_sel,
     output logic        is_m,
+    output logic        is_csr,
+    output logic [11:0] csr_addr,
 
     output logic        reg_write,
 
@@ -42,7 +44,8 @@ module decoder (
         OPC_LOAD   = 7'b0000011,
         OPC_STORE  = 7'b0100011,
         OPC_IMM    = 7'b0010011,
-        OPC_REG    = 7'b0110011;
+        OPC_REG    = 7'b0110011,
+        OPC_SYSTEM = 7'b1110011;
 
     localparam logic [3:0]
         ALU_ADD  = 4'b0000,
@@ -56,17 +59,22 @@ module decoder (
         ALU_SLT  = 4'b1000,
         ALU_SLTU = 4'b1001;
 
+    // Field extraction (all outside always_comb — Icarus constant-select workaround)
     assign opcode = instr[6:0];
     assign rd     = instr[11:7];
     assign funct3 = instr[14:12];
     assign rs1    = instr[19:15];
     assign rs2    = instr[24:20];
 
-    logic bit30;
-    assign bit30 = instr[30];
+    logic       bit30;
     logic [6:0] funct7;
-    assign funct7 = instr[31:25];
+    logic [11:0] csr_addr_field;
 
+    assign bit30          = instr[30];
+    assign funct7         = instr[31:25];
+    assign csr_addr_field = instr[31:20];
+
+    // Immediates — all sign-extended to 32 bits
     logic [31:0] imm_i, imm_s, imm_b, imm_u, imm_j;
     assign imm_i = {{20{instr[31]}}, instr[31:20]};
     assign imm_s = {{20{instr[31]}}, instr[31:25], instr[11:7]};
@@ -80,6 +88,8 @@ module decoder (
         alu_a_sel           = 2'd0;
         alu_b_sel           = 1'b0;
         is_m                = 1'b0;
+        is_csr              = 1'b0;
+        csr_addr            = 12'd0;
         reg_write           = 1'b0;
         mem_read            = 1'b0;
         mem_write           = 1'b0;
@@ -91,25 +101,30 @@ module decoder (
 
         case (opcode)
             OPC_LUI: begin
-                imm = imm_u; alu_op = ALU_ADD; alu_a_sel = 2'd2; alu_b_sel = 1'b1; reg_write = 1'b1;
+                imm = imm_u; alu_op = ALU_ADD; alu_a_sel = 2'd2;
+                alu_b_sel = 1'b1; reg_write = 1'b1;
             end
 
             OPC_AUIPC: begin
-                imm = imm_u; alu_op = ALU_ADD; alu_a_sel = 2'd1; alu_b_sel = 1'b1; reg_write = 1'b1;
+                imm = imm_u; alu_op = ALU_ADD; alu_a_sel = 2'd1;
+                alu_b_sel = 1'b1; reg_write = 1'b1;
             end
 
             OPC_JAL: begin
-                imm = imm_j; alu_op = ALU_ADD; alu_a_sel = 2'd1; alu_b_sel = 1'b1;
-                reg_write = 1'b1; jump = 1'b1; is_jalr = 1'b0;
+                imm = imm_j; alu_op = ALU_ADD; alu_a_sel = 2'd1;
+                alu_b_sel = 1'b1; reg_write = 1'b1;
+                jump = 1'b1; is_jalr = 1'b0;
             end
 
             OPC_JALR: begin
-                imm = imm_i; alu_op = ALU_ADD; alu_a_sel = 2'd0; alu_b_sel = 1'b1;
-                reg_write = 1'b1; jump = 1'b1; is_jalr = 1'b1;
+                imm = imm_i; alu_op = ALU_ADD; alu_a_sel = 2'd0;
+                alu_b_sel = 1'b1; reg_write = 1'b1;
+                jump = 1'b1; is_jalr = 1'b1;
             end
 
             OPC_BRANCH: begin
-                imm = imm_b; branch = 1'b1; alu_a_sel = 2'd0; alu_b_sel = 1'b0;
+                imm = imm_b; branch = 1'b1;
+                alu_a_sel = 2'd0; alu_b_sel = 1'b0;
                 case (funct3)
                     3'b000: begin alu_op = ALU_SUB;  branch_take_on_zero = 1'b1; end
                     3'b001: begin alu_op = ALU_SUB;  branch_take_on_zero = 1'b0; end
@@ -122,13 +137,14 @@ module decoder (
             end
 
             OPC_LOAD: begin
-                imm = imm_i; alu_op = ALU_ADD; alu_a_sel = 2'd0; alu_b_sel = 1'b1;
-                reg_write = 1'b1; mem_read = 1'b1; mem_to_reg = 1'b1;
+                imm = imm_i; alu_op = ALU_ADD; alu_a_sel = 2'd0;
+                alu_b_sel = 1'b1; reg_write = 1'b1;
+                mem_read = 1'b1; mem_to_reg = 1'b1;
             end
 
             OPC_STORE: begin
-                imm = imm_s; alu_op = ALU_ADD; alu_a_sel = 2'd0; alu_b_sel = 1'b1;
-                mem_write = 1'b1;
+                imm = imm_s; alu_op = ALU_ADD; alu_a_sel = 2'd0;
+                alu_b_sel = 1'b1; mem_write = 1'b1;
             end
 
             OPC_IMM: begin
@@ -167,6 +183,20 @@ module decoder (
                         default: alu_op = ALU_ADD;
                     endcase
                 end
+            end
+
+            OPC_SYSTEM: begin
+                // CSR ops: funct3 = 001/010/011 (reg) or 101/110/111 (imm)
+                // funct3 = 000 = ecall/ebreak/xret -> currently treated as nop
+                case (funct3)
+                    3'b001, 3'b010, 3'b011,
+                    3'b101, 3'b110, 3'b111: begin
+                        is_csr    = 1'b1;
+                        csr_addr  = csr_addr_field;
+                        reg_write = 1'b1;
+                    end
+                    default: ;
+                endcase
             end
 
             default: begin

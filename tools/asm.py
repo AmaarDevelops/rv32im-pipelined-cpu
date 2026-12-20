@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """
-Minimal two-pass RV32IM assembler for rv32im-pipelined-cpu.
+Minimal two-pass RV32IM + Zicsr assembler for rv32im-pipelined-cpu.
 
 Features:
   - RV32I + RV32M instruction encoding
-  - Labels (forward/backward branches)
-  - .equ NAME, VALUE  and  NAME = VALUE constants
-  - .word directive
-  - Pseudo-instructions: nop, mv, li, j, jr, ret, not, neg,
-    beqz, bnez, bltz, bgez, blez, bgtz
-  - x0..x31 plus ABI names (zero, ra, sp, a0.., t0.., s0..)
-  - Comments: #, //, ;
-  - Character literals: 'H', '\n'
-  - Outputs listing, .hex file, and a ready-to-drop SystemVerilog imem
+  - Zicsr: csrrw/s/c, csrrwi/si/ci + pseudos csrr/csrw/csrs/csrc/csrwi/csrsi/csrci
+  - .equ / NAME = VALUE constants, labels (forward/backward branches), .word
+  - Pseudo-ops: nop, mv, li, j, jr, ret, not, neg, beqz, bnez, bltz, bgez, blez, bgtz
+  - rdcycle / rdmcycle shortcuts
+  - x0..x31 + ABI register names, CSR names (cycle, mcycle, misa, mtvec, mepc, ...)
+  - Comments #, //, ;    Char literals 'H' '\n' ' ' (quote-aware tokenizer)
+  - Emits listing, .hex file, and a ready-to-drop SystemVerilog imem
 
 Usage:
   python3 tools/asm.py program.s -o rtl/imem.sv --hex program.hex
@@ -37,6 +35,20 @@ ABI = {
     "s2": 18, "s3": 19, "s4": 20, "s5": 21, "s6": 22, "s7": 23,
     "s8": 24, "s9": 25, "s10": 26, "s11": 27,
     "t3": 28, "t4": 29, "t5": 30, "t6": 31,
+}
+
+CSR_ADDRS = {
+    "cycle":   0xC00, "cycleh":  0xC80,
+    "mcycle":  0xB00, "mcycleh": 0xB80,
+    "misa":    0x301,
+    "mhartid": 0xF14,
+    "mstatus": 0x300, "mstatush": 0x310,
+    "mtvec":   0x305,
+    "mepc":    0x341,
+    "mcause":  0x342,
+    "mtval":   0x343,
+    "mie":     0x304,
+    "mip":     0x344,
 }
 
 
@@ -71,6 +83,37 @@ def num(tok, consts):
         return int(tok, 10)
     except ValueError:
         raise AsmError(f"cannot parse number/constant '{tok}'")
+
+
+def csr_addr(tok, consts):
+    tok = tok.strip()
+    if tok in CSR_ADDRS:
+        return CSR_ADDRS[tok]
+    return num(tok, consts)
+
+
+def tokenize(s):
+    """Split on whitespace/commas, respecting single-quoted char literals."""
+    toks, cur, in_q, i = [], [], False, 0
+    while i < len(s):
+        c = s[i]
+        if in_q:
+            cur.append(c)
+            if c == "\\" and i + 1 < len(s):
+                cur.append(s[i + 1]); i += 2; continue
+            if c == "'":
+                in_q = False
+            i += 1; continue
+        if c == "'":
+            in_q = True; cur.append(c); i += 1; continue
+        if c in " \t,":
+            if cur:
+                toks.append("".join(cur)); cur = []
+            i += 1; continue
+        cur.append(c); i += 1
+    if cur:
+        toks.append("".join(cur))
+    return toks
 
 
 def strip_comment(line):
@@ -142,17 +185,22 @@ def enc_j(opcode, rd, off):
            ((rd & 0x1F) << 7) | (opcode & 0x7F)
 
 
+def enc_csr(funct3, csr, rs1, rd):
+    return ((csr & 0xFFF) << 20) | ((rs1 & 0x1F) << 15) | \
+           ((funct3 & 7) << 12) | ((rd & 0x1F) << 7) | 0x73
+
+
 def encode_li(rd, imm):
     imm &= 0xFFFFFFFF
     s = imm - (1 << 32) if imm & 0x80000000 else imm
     if -2048 <= s <= 2047:
-        return [enc_i(0x13, rd, 0, 0, s)]           # addi rd, x0, imm
+        return [enc_i(0x13, rd, 0, 0, s)]
     hi = ((imm + 0x800) >> 12) & 0xFFFFF
     lo = (imm - (hi << 12)) & 0xFFFFFFFF
     lo_s = lo - (1 << 32) if lo & 0x80000000 else lo
     if lo_s == 0:
-        return [enc_u(0x37, rd, hi)]                # lui rd, hi
-    return [enc_u(0x37, rd, hi), enc_i(0x13, rd, 0, rd, lo_s)]  # lui + addi
+        return [enc_u(0x37, rd, hi)]
+    return [enc_u(0x37, rd, hi), enc_i(0x13, rd, 0, rd, lo_s)]
 
 
 R_OPS = {
@@ -219,12 +267,9 @@ def encode_one(mnem, ops, pc, labels, consts):
         if len(ops) != 2: raise AsmError(f"{mnem} expects rs, target")
         rs = reg(ops[0]); off = target_offset(ops[1], pc, labels, consts)
         table = {
-            "beqz": (0, rs, 0),
-            "bnez": (1, rs, 0),
-            "bltz": (4, rs, 0),
-            "bgez": (5, rs, 0),
-            "blez": (5, 0, rs),
-            "bgtz": (4, 0, rs),
+            "beqz": (0, rs, 0), "bnez": (1, rs, 0),
+            "bltz": (4, rs, 0), "bgez": (5, rs, 0),
+            "blez": (5, 0, rs), "bgtz": (4, 0, rs),
         }
         f3, a, b = table[mnem]
         return [enc_b(0x63, f3, a, b, off)]
@@ -250,7 +295,7 @@ def encode_one(mnem, ops, pc, labels, consts):
         imm = (0x400 | sh) if arith else sh
         return [enc_i(0x13, reg(ops[0]), f3, reg(ops[1]), imm)]
 
-    # ---- loads / stores (CPU implements lw/sw only) ----
+    # ---- loads / stores ----
     if mnem == "lw":
         if len(ops) != 2: raise AsmError("lw expects rd, imm(rs1)")
         imm, rs1 = parse_mem(ops[1], consts)
@@ -293,6 +338,46 @@ def encode_one(mnem, ops, pc, labels, consts):
         imm = chk_signed(imm, 12, "jalr offset")
         return [enc_i(0x67, rd, 0, rs1, imm)]
 
+    # ---- CSR instructions ----
+    if mnem in ("csrrw", "csrrs", "csrrc"):
+        if len(ops) != 3: raise AsmError(f"{mnem} expects rd, csr, rs")
+        f3 = {"csrrw": 1, "csrrs": 2, "csrrc": 3}[mnem]
+        return [enc_csr(f3, csr_addr(ops[1], consts), reg(ops[2]), reg(ops[0]))]
+
+    if mnem in ("csrrwi", "csrrsi", "csrrci"):
+        if len(ops) != 3: raise AsmError(f"{mnem} expects rd, csr, zimm")
+        zimm = num(ops[2], consts)
+        if not (0 <= zimm <= 31):
+            raise AsmError(f"zimm must be 0..31: {zimm}")
+        f3 = {"csrrwi": 5, "csrrsi": 6, "csrrci": 7}[mnem]
+        return [enc_csr(f3, csr_addr(ops[1], consts), zimm, reg(ops[0]))]
+
+    if mnem == "csrr":
+        if len(ops) != 2: raise AsmError("csrr expects rd, csr")
+        return [enc_csr(2, csr_addr(ops[1], consts), 0, reg(ops[0]))]
+    if mnem == "csrw":
+        if len(ops) != 2: raise AsmError("csrw expects csr, rs")
+        return [enc_csr(1, csr_addr(ops[0], consts), reg(ops[1]), 0)]
+    if mnem == "csrs":
+        if len(ops) != 2: raise AsmError("csrs expects csr, rs")
+        return [enc_csr(2, csr_addr(ops[0], consts), reg(ops[1]), 0)]
+    if mnem == "csrc":
+        if len(ops) != 2: raise AsmError("csrc expects csr, rs")
+        return [enc_csr(3, csr_addr(ops[0], consts), reg(ops[1]), 0)]
+    if mnem in ("csrwi", "csrsi", "csrci"):
+        if len(ops) != 2: raise AsmError(f"{mnem} expects csr, zimm")
+        zimm = num(ops[1], consts)
+        if not (0 <= zimm <= 31):
+            raise AsmError(f"zimm must be 0..31: {zimm}")
+        f3 = {"csrwi": 5, "csrsi": 6, "csrci": 7}[mnem]
+        return [enc_csr(f3, csr_addr(ops[0], consts), zimm, 0)]
+    if mnem == "rdcycle":
+        if len(ops) != 1: raise AsmError("rdcycle expects rd")
+        return [enc_csr(2, 0xC00, 0, reg(ops[0]))]
+    if mnem == "rdmcycle":
+        if len(ops) != 1: raise AsmError("rdmcycle expects rd")
+        return [enc_csr(2, 0xB00, 0, reg(ops[0]))]
+
     raise AsmError(f"unknown instruction '{mnem}'")
 
 
@@ -309,8 +394,8 @@ def parse_program(path):
         if m:
             consts[m.group(1)] = num(m.group(2), consts)
             continue
-        toks = re.split(r"[\s,]+", t)
-        if toks[0] == ".equ":
+        toks = tokenize(t)
+        if toks and toks[0] == ".equ":
             if len(toks) != 3:
                 raise AsmError(f".equ expects NAME, VALUE: '{t}'")
             consts[toks[1]] = num(toks[2], consts)
@@ -322,9 +407,13 @@ def parse_program(path):
         t = strip_comment(ln).strip()
         if not t:
             continue
-        if re.match(r"^([A-Za-z_]\w*)\s*=", t) or t.startswith(".equ"):
+        if re.match(r"^([A-Za-z_]\w*)\s*=", t):
             continue
-        toks = re.split(r"[\s,]+", t)
+        toks = tokenize(t)
+        if not toks:
+            continue
+        if toks[0] == ".equ":
+            continue
         while toks and toks[0].endswith(":"):
             name = toks[0][:-1]
             if name in labels:
@@ -378,6 +467,7 @@ def assemble(path):
 def emit_sv(words, listing, path, memwords, module="imem"):
     if len(words) > memwords:
         raise AsmError(f"program has {len(words)} words, memory only {memwords}")
+    idx_bits = (memwords - 1).bit_length() + 1  # e.g. 64 -> 7 (addr[7:2])
     src_by_addr = {a: s for a, _, s in listing}
     L = []
     L.append("`timescale 1ns/1ps")
@@ -389,7 +479,7 @@ def emit_sv(words, listing, path, memwords, module="imem"):
     L.append(");")
     L.append("")
     L.append(f"    logic [31:0] mem [0:{memwords - 1}];")
-    L.append("    assign instr = mem[addr[7:2]];")
+    L.append(f"    assign instr = mem[addr[{idx_bits}:2]];")
     L.append("")
     L.append("    initial begin")
     for i, w in enumerate(words):
@@ -403,7 +493,7 @@ def emit_sv(words, listing, path, memwords, module="imem"):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="RV32IM assembler")
+    ap = argparse.ArgumentParser(description="RV32IM + Zicsr assembler")
     ap.add_argument("input", help="assembly file (.s)")
     ap.add_argument("-o", "--sv", help="output SystemVerilog imem file")
     ap.add_argument("--hex", help="output .hex file (one 32-bit word per line)")
