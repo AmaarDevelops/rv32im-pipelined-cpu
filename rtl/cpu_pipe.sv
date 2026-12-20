@@ -24,6 +24,7 @@ module cpu_pipe (
     logic        is_m_ex;
     logic        is_csr_ex;
     logic [11:0] csr_addr_ex;
+    logic        is_ecall_ex, is_ebreak_ex, is_mret_ex;
     logic [3:0]  alu_op_ex;
     logic [1:0]  alu_a_sel_ex;
     logic        alu_b_sel_ex;
@@ -70,6 +71,7 @@ module cpu_pipe (
     logic        is_m_dec;
     logic        is_csr_dec;
     logic [11:0] csr_addr_dec;
+    logic        is_ecall_dec, is_ebreak_dec, is_mret_dec;
     logic        reg_write_dec, mem_read_dec, mem_write_dec, mem_to_reg_dec;
     logic        branch_dec, jump_dec, is_jalr_dec, branch_take_on_zero_dec;
 
@@ -87,6 +89,9 @@ module cpu_pipe (
         .is_m               (is_m_dec),
         .is_csr             (is_csr_dec),
         .csr_addr           (csr_addr_dec),
+        .is_ecall           (is_ecall_dec),
+        .is_ebreak          (is_ebreak_dec),
+        .is_mret            (is_mret_dec),
         .reg_write          (reg_write_dec),
         .mem_read           (mem_read_dec),
         .mem_write          (mem_write_dec),
@@ -195,16 +200,15 @@ module cpu_pipe (
         .result (muldiv_result)
     );
 
-    // CSR file + logic
+    // CSR + trap
     logic [31:0] csr_rdata;
     logic        csr_we;
     logic [31:0] csr_wdata;
     logic [31:0] csr_operand;
     logic        csr_use_imm;
 
-    assign csr_use_imm = funct3_ex[2];  // 101/110/111 = immediate variants
-
-    assign csr_operand = csr_use_imm ? {27'b0, rs1_ex} : rs1_val_ex;
+    assign csr_use_imm = funct3_ex[2];
+        assign csr_operand = csr_use_imm ? {27'b0, rs1_ex} : alu_a_raw;
 
     always_comb begin
         case (funct3_ex)
@@ -221,13 +225,28 @@ module cpu_pipe (
         ((funct3_ex == 3'b110 || funct3_ex == 3'b111) && (rs1_ex != 5'd0))
     );
 
+    // Trap signals
+    logic        trap_enter, trap_mret;
+    logic [31:0] trap_pc, trap_cause, mtvec_out, mepc_out;
+
+    assign trap_enter = is_ecall_ex || is_ebreak_ex;
+    assign trap_mret  = is_mret_ex;
+    assign trap_pc    = pc_ex;
+    assign trap_cause = is_ecall_ex ? 32'd11 : 32'd3;
+
     csr_file u_csr (
-        .clk       (clk),
-        .rst_n     (rst_n),
-        .csr_addr  (csr_addr_ex),
-        .csr_we    (csr_we),
-        .csr_wdata (csr_wdata),
-        .csr_rdata (csr_rdata)
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .csr_addr   (csr_addr_ex),
+        .csr_we     (csr_we),
+        .csr_wdata  (csr_wdata),
+        .csr_rdata  (csr_rdata),
+        .trap_enter (trap_enter),
+        .trap_pc    (trap_pc),
+        .trap_cause (trap_cause),
+        .trap_mret  (trap_mret),
+        .mtvec_out  (mtvec_out),
+        .mepc_out   (mepc_out)
     );
 
     assign ex_result = is_csr_ex ? csr_rdata :
@@ -240,7 +259,11 @@ module cpu_pipe (
     assign jump_taken_ex   = jump_ex;
 
     always_comb begin
-        if (branch_taken_ex)
+        if (trap_enter)
+            redirect_pc = mtvec_out;
+        else if (trap_mret)
+            redirect_pc = mepc_out;
+        else if (branch_taken_ex)
             redirect_pc = branch_target_ex;
         else if (jump_taken_ex)
             redirect_pc = jump_target_ex;
@@ -248,8 +271,8 @@ module cpu_pipe (
             redirect_pc = pc_if + 32'd4;
     end
 
-    assign flush_if_id = branch_taken_ex || jump_taken_ex;
-    assign flush_id_ex = branch_taken_ex || jump_taken_ex;
+    assign flush_if_id = trap_enter || trap_mret || branch_taken_ex || jump_taken_ex;
+    assign flush_id_ex = trap_enter || trap_mret || branch_taken_ex || jump_taken_ex;
 
     // MEM + UART
     logic [31:0] dmem_rdata;
@@ -302,6 +325,7 @@ module cpu_pipe (
             pc_ex <= 0; rs1_val_ex <= 0; rs2_val_ex <= 0; imm_ex <= 0;
             rs1_ex <= 0; rs2_ex <= 0; rd_ex <= 0; funct3_ex <= 0;
             is_m_ex <= 0; is_csr_ex <= 0; csr_addr_ex <= 0;
+            is_ecall_ex <= 0; is_ebreak_ex <= 0; is_mret_ex <= 0;
             alu_op_ex <= 0; alu_a_sel_ex <= 0; alu_b_sel_ex <= 0;
             reg_write_ex <= 0; mem_read_ex <= 0; mem_write_ex <= 0; mem_to_reg_ex <= 0;
             branch_ex <= 0; jump_ex <= 0; is_jalr_ex <= 0; branch_take_on_zero_ex <= 0;
@@ -334,6 +358,7 @@ module cpu_pipe (
                 reg_write_ex <= 0; mem_read_ex <= 0; mem_write_ex <= 0; mem_to_reg_ex <= 0;
                 branch_ex <= 0; jump_ex <= 0; is_jalr_ex <= 0; branch_take_on_zero_ex <= 0;
                 is_m_ex <= 0; is_csr_ex <= 0; csr_addr_ex <= 0;
+                is_ecall_ex <= 0; is_ebreak_ex <= 0; is_mret_ex <= 0;
                 funct3_ex <= 0;
                 alu_op_ex <= 0; alu_a_sel_ex <= 0; alu_b_sel_ex <= 0;
             end else begin
@@ -349,6 +374,9 @@ module cpu_pipe (
                 is_m_ex <= is_m_dec;
                 is_csr_ex <= is_csr_dec;
                 csr_addr_ex <= csr_addr_dec;
+                is_ecall_ex <= is_ecall_dec;
+                is_ebreak_ex <= is_ebreak_dec;
+                is_mret_ex <= is_mret_dec;
                 alu_op_ex <= alu_op_dec;
                 alu_a_sel_ex <= alu_a_sel_dec;
                 alu_b_sel_ex <= alu_b_sel_dec;

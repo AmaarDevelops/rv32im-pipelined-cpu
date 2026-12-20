@@ -2,7 +2,7 @@
 
 // ============================================================================
 // Module: decoder
-// RV32I + RV32M + Zicsr instruction decoder
+// RV32I + RV32M + Zicsr + trap instruction decoder
 // ============================================================================
 
 module decoder (
@@ -22,6 +22,9 @@ module decoder (
     output logic        is_m,
     output logic        is_csr,
     output logic [11:0] csr_addr,
+    output logic        is_ecall,
+    output logic        is_ebreak,
+    output logic        is_mret,
 
     output logic        reg_write,
 
@@ -59,22 +62,19 @@ module decoder (
         ALU_SLT  = 4'b1000,
         ALU_SLTU = 4'b1001;
 
-    // Field extraction (all outside always_comb — Icarus constant-select workaround)
     assign opcode = instr[6:0];
     assign rd     = instr[11:7];
     assign funct3 = instr[14:12];
     assign rs1    = instr[19:15];
     assign rs2    = instr[24:20];
 
-    logic       bit30;
-    logic [6:0] funct7;
+    logic        bit30;
+    logic [6:0]  funct7;
     logic [11:0] csr_addr_field;
-
     assign bit30          = instr[30];
     assign funct7         = instr[31:25];
     assign csr_addr_field = instr[31:20];
 
-    // Immediates — all sign-extended to 32 bits
     logic [31:0] imm_i, imm_s, imm_b, imm_u, imm_j;
     assign imm_i = {{20{instr[31]}}, instr[31:20]};
     assign imm_s = {{20{instr[31]}}, instr[31:25], instr[11:7]};
@@ -90,6 +90,9 @@ module decoder (
         is_m                = 1'b0;
         is_csr              = 1'b0;
         csr_addr            = 12'd0;
+        is_ecall            = 1'b0;
+        is_ebreak           = 1'b0;
+        is_mret             = 1'b0;
         reg_write           = 1'b0;
         mem_read            = 1'b0;
         mem_write           = 1'b0;
@@ -167,7 +170,6 @@ module decoder (
                 alu_b_sel = 1'b0;
                 reg_write = 1'b1;
                 if (funct7 == 7'b0000001) begin
-                    // RV32M: MUL/MULH/MULHSU/MULHU/DIV/DIVU/REM/REMU
                     is_m  = 1'b1;
                     alu_op = ALU_ADD;
                 end else begin
@@ -186,14 +188,20 @@ module decoder (
             end
 
             OPC_SYSTEM: begin
-                // CSR ops: funct3 = 001/010/011 (reg) or 101/110/111 (imm)
-                // funct3 = 000 = ecall/ebreak/xret -> currently treated as nop
                 case (funct3)
                     3'b001, 3'b010, 3'b011,
                     3'b101, 3'b110, 3'b111: begin
                         is_csr    = 1'b1;
                         csr_addr  = csr_addr_field;
                         reg_write = 1'b1;
+                    end
+                    3'b000: begin
+                        if (csr_addr_field == 12'h000)
+                            is_ecall = 1'b1;
+                        else if (csr_addr_field == 12'h001)
+                            is_ebreak = 1'b1;
+                        else if (csr_addr_field == 12'h302)
+                            is_mret = 1'b1;
                     end
                     default: ;
                 endcase

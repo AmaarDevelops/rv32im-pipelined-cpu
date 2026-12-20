@@ -10,40 +10,23 @@ module imem (
     assign instr = mem[addr[7:2]];
 
     initial begin
-        mem[0] = 32'hFFFF02B7;  // 0x00: li   x5, UART
-        mem[1] = 32'hC0002573;  // 0x04: csrr x10, cycle
-        mem[2] = 32'h06400593;  // 0x08: addi x11, x0, 100
-        mem[3] = 32'hFFF58593;  // 0x0C: addi x11, x11, -1
-        mem[4] = 32'hFE059EE3;  // 0x10: bnez x11, loop
-        mem[5] = 32'hC0002673;  // 0x14: csrr x12, cycle
-        mem[6] = 32'h40A606B3;  // 0x18: sub  x13, x12, x10
-        mem[7] = 32'h00068613;  // 0x1C: mv   x12, x13
-        mem[8] = 32'h010000EF;  // 0x20: jal  ra, print_num
-        mem[9] = 32'h00A00313;  // 0x24: li   x6, '\n'
-        mem[10] = 32'h0062A023;  // 0x28: sw   x6, 0(x5)
-        mem[11] = 32'h0000006F;  // 0x2C: jal  x0, 0
-        mem[12] = 32'h08000693;  // 0x30: addi x13, x0, 0x80
-        mem[13] = 32'h00000713;  // 0x34: addi x14, x0, 0
-        mem[14] = 32'h00A00413;  // 0x38: addi x8, x0, 10
-        mem[15] = 32'h00060793;  // 0x3C: mv   x15, x12
-        mem[16] = 32'h00079863;  // 0x40: bnez x15, loop_digits
-        mem[17] = 32'h03000313;  // 0x44: li   x6, '0'
-        mem[18] = 32'h0062A023;  // 0x48: sw   x6, 0(x5)
-        mem[19] = 32'h00008067;  // 0x4C: ret
-        mem[20] = 32'h0287E3B3;  // 0x50: rem  x7, x15, x8
-        mem[21] = 32'h0287C7B3;  // 0x54: div  x15, x15, x8
-        mem[22] = 32'h03038393;  // 0x58: addi x7, x7, 48
-        mem[23] = 32'h0076A023;  // 0x5C: sw   x7, 0(x13)
-        mem[24] = 32'h00468693;  // 0x60: addi x13, x13, 4
-        mem[25] = 32'h00170713;  // 0x64: addi x14, x14, 1
-        mem[26] = 32'hFE0794E3;  // 0x68: bnez x15, loop_digits
-        mem[27] = 32'hFFC68693;  // 0x6C: addi x13, x13, -4
-        mem[28] = 32'h0006A303;  // 0x70: lw   x6, 0(x13)
-        mem[29] = 32'h0062A023;  // 0x74: sw   x6, 0(x5)
-        mem[30] = 32'hFFC68693;  // 0x78: addi x13, x13, -4
-        mem[31] = 32'hFFF70713;  // 0x7C: addi x14, x14, -1
-        mem[32] = 32'hFE0718E3;  // 0x80: bnez x14, print_back
-        mem[33] = 32'h00008067;  // 0x84: ret
+        mem[0] = 32'h01C0006F;  // 0x00: j    main
+        mem[1] = 32'h05400313;  // 0x04: li   x6, 'T'
+        mem[2] = 32'h0062A023;  // 0x08: sw   x6, 0(x5)
+        mem[3] = 32'h341023F3;  // 0x0C: csrr x7, mepc
+        mem[4] = 32'h00438393;  // 0x10: addi x7, x7, 4
+        mem[5] = 32'h34139073;  // 0x14: csrw mepc, x7
+        mem[6] = 32'h30200073;  // 0x18: mret
+        mem[7] = 32'hFFFF02B7;  // 0x1C: li   x5, 0xFFFF0000
+        mem[8] = 32'h00000317;  // 0x20: la   x6, handler
+        mem[9] = 32'hFE430313;  // 0x24:    (li high part)
+        mem[10] = 32'h30531073;  // 0x28: csrw mtvec, x6
+        mem[11] = 32'h00000073;  // 0x2C: ecall
+        mem[12] = 32'h04400313;  // 0x30: li   x6, 'D'
+        mem[13] = 32'h0062A023;  // 0x34: sw   x6, 0(x5)
+        mem[14] = 32'h00A00313;  // 0x38: li   x6, '\n'
+        mem[15] = 32'h0062A023;  // 0x3C: sw   x6, 0(x5)
+        mem[16] = 32'h0000006F;  // 0x40: jal  x0, 0
     end
 
 endmodule

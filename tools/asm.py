@@ -232,6 +232,8 @@ def target_offset(tok, pc, labels, consts):
 
 
 def size_one(mnem, ops, consts):
+    if mnem == "la":
+        return 2
     if mnem == "li":
         if len(ops) != 2:
             raise AsmError("li expects rd, imm")
@@ -328,6 +330,30 @@ def encode_one(mnem, ops, pc, labels, consts):
         else:
             raise AsmError("jal expects rd, target (or just target)")
         return [enc_j(0x6F, rd, target_offset(tgt, pc, labels, consts))]
+
+    # ---- trap instructions ----
+    if mnem == "ecall":
+        if ops: raise AsmError("ecall takes no operands")
+        return [0x00000073]
+    if mnem == "ebreak":
+        if ops: raise AsmError("ebreak takes no operands")
+        return [0x00100073]
+    if mnem == "mret":
+        if ops: raise AsmError("mret takes no operands")
+        return [0x30200073]
+
+    # ---- la pseudo: PC-relative load-address (auipc + addi) ----
+    if mnem == "la":
+        if len(ops) != 2: raise AsmError("la expects rd, label")
+        rd = reg(ops[0])
+        if ops[1] not in labels:
+            raise AsmError(f"la: label '{ops[1]}' not defined")
+        off = labels[ops[1]] - pc
+        hi = (off + 0x800) >> 12
+        lo = off - (hi << 12)
+        return [enc_u(0x17, rd, hi & 0xFFFFF),
+                enc_i(0x13, rd, 0, rd, lo & 0xFFF)]
+
     if mnem == "jalr":
         if len(ops) == 2:
             rd = reg(ops[0]); imm, rs1 = parse_mem(ops[1], consts)
