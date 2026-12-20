@@ -1,0 +1,23 @@
+cd /mnt/c/oh/riscv-core
+cat > .gitignore << 'EOF'
+# Simulation binaries and waveforms
+*.out
+*.vcd
+*.gtkw
+*.vvp
+*.lxt
+*.lxt2
+*.fst
+
+# Yosys / synthesis
+*.blif
+*.json
+*.il
+*.netlist.v
+*.log
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db
+EOF
