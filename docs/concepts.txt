@@ -1,0 +1,440 @@
+================================================================================
+WHAT WE ACTUALLY BUILT - IN SIMPLE WORDS
+================================================================================
+
+THE ONE-SENTENCE VERSION:
+We built a small computer brain (a CPU). It reads instructions, does math,
+remembers numbers, makes decisions, and talks over a serial wire. It's the
+same kind of thing inside a microwave or a drone. Ours is built on the
+RISC-V instruction set (a modern open standard), and we also drew it as a
+real physical chip layout (a "GDS file") on a real 130 nm factory process.
+
+================================================================================
+1. WHAT IS A CPU, REALLY?
+================================================================================
+
+Imagine a person sitting at a desk with:
+- A notebook of instructions (one per line)
+- A small set of scratch paper slots to remember numbers (registers)
+- A calculator (ALU)
+- A notepad (memory)
+- A stamp that says "next line"
+
+On every tick of a clock (50 million times a second), the person:
+  1. Reads the next instruction from the notebook
+  2. Figures out what it means
+  3. Uses the scratch slots + calculator
+  4. Writes the result somewhere
+  5. Stamps "next line"
+
+That's a CPU. That's it. Everything else is just making the desk bigger
+and faster and more organized.
+
+================================================================================
+2. THE BIG PICTURE: WHAT PARTS EXIST
+================================================================================
+
+The design has these parts:
+
+  CPU CORE (cpu_pipe.sv) - the brain. Reads instructions, runs them.
+       |
+       |-- ALU (alu.sv)         - the calculator. 10 operations.
+       |-- REGFILE (regfile.sv) - 31 scratch slots (each 32 bits).
+       |-- DECODER (decoder.sv) - reads the instruction, says "do X".
+       |-- MULDIV (muldiv.sv)   - multiply/divide (stubbed for chip, real for sim).
+       |-- CSR_FILE (csr_file.sv)- special registers (timer, trap info).
+       |
+       |-- IMEM (imem.sv)       - the instruction notebook (fixed program).
+       |-- DMEM (dmem.sv)       - the data notepad (64 words of memory).
+       |-- UART                 - talks to a serial port (inside cpu_pipe.sv).
+
+Plus test benches (tb_*.sv) - programs that check each part works.
+Plus an assembler (tools/asm.py) - turns human text into instruction numbers.
+
+================================================================================
+3. THE PIPELINE - WHY FIVE STEPS?
+================================================================================
+
+If we did everything in one clock tick (single-cycle CPU):
+  - One tick = read + decode + calculate + memory + writeback.
+  - That's a lot of steps, so the clock must be VERY slow (20+ ns).
+  - Speed = 50 MHz max, realistically less.
+
+With five steps (5-stage pipelined CPU):
+  - Each step does one small piece.
+  - Five different instructions sit in five different steps at the same time.
+  - Speed = 3x-5x faster (clock can be 20 ns, ~50 MHz).
+  - Cost: complexity. We must handle "hazards" (see section 6).
+
+The 5 stages:
+
+  IF (Instruction Fetch) - Look at the PC, grab the 32-bit instruction
+                            from imem, increment PC by 4.
+
+  ID (Instruction Decode) - Read the instruction fields (rd, rs1, rs2,
+                            immediate). Read the regfile for rs1, rs2.
+                            Produce control signals (reg_write, mem_read, etc.)
+
+  EX (Execute)           - ALU runs. Forwarding muxes look at results from
+                            later stages to bypass stale values. Branch/jump
+                            decisions made. CSR reads/writes. Trap decision.
+
+  MEM (Memory)           - dmem read (combinational) or write (at clock edge).
+                            UART address check (0xFFFFxxxx -> UART, not dmem).
+
+  WB (Writeback)         - Write the final result into the regfile.
+
+Each stage has one register at the end (called IF/ID, ID/EX, EX/MEM, MEM/WB)
+that carries values forward. That's 32-bit values, control bits, everything
+needed by the next stage. That's how information moves through the pipeline.
+
+================================================================================
+4. REGISTERS - THE SCRATCH SLOTS
+================================================================================
+
+32 registers, each 32 bits. Names: x0, x1, ..., x31.
+  - x0 is special: always reads as 0. Writes ignored.
+  - x1-x31 are 31 general-purpose slots. Each can hold any 32-bit number.
+
+Not written to disk, not sent to memory - just sitting inside the CPU.
+Read two at a time (rs1, rs2), write one at a time (rd). That's the port
+pattern in regfile.sv.
+
+Some of these hold pointers (stack pointer, return address), some hold data.
+The RISC-V "ABI" (application binary interface) says which is which, but
+the CPU itself doesn't care.
+
+================================================================================
+5. INSTRUCTIONS - WHAT A 32-BIT NUMBER MEANS
+================================================================================
+
+Instructions are 32-bit numbers. Every bit pattern is a command.
+There are 5 formats (layouts of bits):
+
+  R-type (register-register):  opcode | rd | funct3 | rs1 | rs2 | funct7
+      e.g., "add x1, x2, x3" - add x2 + x3, store in x1.
+
+  I-type (register-immediate): opcode | rd | funct3 | rs1 | IMM[11:0]
+      e.g., "addi x1, x2, 5" - add 5 to x2, store in x1.
+
+  S-type (store):  opcode | IMM | rs2 | rs1 | funct3 | IMM
+      e.g., "sw x1, 8(x2)" - store x1 to memory at address (x2 + 8).
+
+  B-type (branch): opcode | IMM | rs2 | rs1 | funct3 | IMM
+      e.g., "beq x1, x2, 8" - if x1 == x2, jump forward 8 bytes.
+
+  U-type (upper immediate): opcode | rd | IMM[31:12]
+      e.g., "lui x1, 0x12345" - load 0x12345000 into x1.
+
+  J-type (jump):  opcode | rd | IMM[20]
+      e.g., "jal x1, 8" - jump forward 8 bytes, store return address in x1.
+
+The IMM (immediate) field is a constant built into the instruction. It's
+sign-extended (negative numbers work), and scattered across the 32 bits
+in different ways for each format. That's what the decoder untangles.
+
+================================================================================
+6. HAZARDS - THE TRICKY PART
+================================================================================
+
+A "hazard" means: an instruction needs something that isn't ready yet.
+
+  RAW (Read-After-Write) - instruction B needs what instruction A is
+                            currently computing.
+        add x1, x2, x3        (writes x1)
+        add x4, x1, x5        (needs x1)
+        => "forwarding": bypass A's result straight into B's ALU input
+           instead of waiting for A to reach WB.
+
+  Load-Use - the worst case: load x1, 0(x2) then add x4, x1, x5.
+        The load data isn't available yet (MEM hasn't finished).
+        => stall 1 cycle: freeze the pipeline, insert a "bubble" (no-op).
+
+  WB->ID - instruction in WB writes a register the same cycle ID reads it.
+        => bypass the write data directly into ID.
+
+  Control - branch/jump/trap redirects the PC.
+        => flush IF/ID and ID/EX (insert bubbles). 2-cycle penalty.
+
+  CSR - write CSR then read CSR.
+        => reads happen combinationally in EX, write at end of EX; no hazard.
+
+  CSR operand - ALU computes x6, then CSR write needs x6.
+        => forward the ALU input into CSR write data (this was a bug that was fixed).
+
+Every one of these is a small "if" rule in cpu_pipe.sv. Together they make
+the pipeline produce the same result as a slow, single-cycle CPU.
+
+================================================================================
+7. MEMORY - TWO SEPARATE SPACES
+================================================================================
+
+Harvard architecture: two separate memories. Why?
+  - IF needs imem every cycle. MEM needs dmem when executing loads/stores.
+  - If they shared one memory, IF and MEM would fight for it in the same cycle.
+  - Two memories: no conflict. Simpler.
+
+imem - instruction memory. 64 words x 32 bits. Read combinationally
+       (address goes in, instruction comes out same cycle).
+       Contains the program. Fixed (ROM) - written once, never changed.
+
+dmem - data memory. 64 words x 32 bits. Read combinationally, write on
+       clock edge. Contains numbers the program computes with.
+
+Address mapping: lower 2 bits of the byte address ignored (words are
+4-byte aligned); the next 6 bits pick which of the 64 words.
+
+Both are FF-based (flip-flops), not real SRAM. Simple, but area-heavy.
+Real chips use SRAM macros instead. This is the area/timing cost.
+
+================================================================================
+8. UART - HOW THE CPU TALKS TO THE OUTSIDE WORLD
+================================================================================
+
+Memory-mapped I/O: put the device's registers at a specific address range.
+The CPU just uses load/store to talk to it - no special instructions.
+
+  0xFFFF0000  write  -> send a byte (TX)
+  0xFFFF0004  read   -> receive a byte (RX)
+  0xFFFF0008  read   -> status (bit 0 = a byte is waiting)
+
+Why 0xFFFF0000? Far from dmem (0x00-0xFF). The decoder sees addr[31:16]
+= 0xFFFF and routes to UART instead of dmem.
+
+TX: when CPU executes sw to 0xFFFF0000, the byte is copied to uart_wdata
+    and uart_we goes high for one cycle. The testbench prints the byte.
+
+RX: testbench sets uart_rx_valid=1 and uart_rx_data=some byte. CPU polls
+    by doing lw 0xFFFF0008 -> sees bit 0 = 1 -> does lw 0xFFFF0004 -> gets byte.
+
+Polled (not interrupt-driven). Simple. Enough for a toy program.
+
+================================================================================
+9. CSRs - THE SYSTEM REGISTERS
+================================================================================
+
+CSRs (Control and Status Registers) are special registers outside the
+general-purpose regfile. Used for:
+  - Timing (mcycle - counts every clock tick, 64-bit)
+  - Trap handling (mtvec, mepc, mcause - see next section)
+  - Privilege (mstatus - which mode, interrupt enable)
+
+Access with csrrw (read+write), csrrs (read+set), csrrc (read+clear),
+plus immediate variants.
+
+mcycle: 64-bit counter. Increments every clock. Software can read it to
+measure how many cycles code took. In the CSR test, reading mcycle before
+and after a 100-iteration loop gives 400 cycles exactly - proves the
+pipeline is deterministic.
+
+================================================================================
+10. TRAPS - HOW THE CPU HANDLES ERRORS
+================================================================================
+
+A "trap" is an interruption of normal flow. Examples: ECALL (software
+deliberately asks for a system call), EBREAK (debug breakpoint), illegal
+instruction, timer interrupt.
+
+How it works (in our design):
+  - The instruction that triggers the trap reaches EX.
+  - CPU saves the PC into mepc (so it knows where to return).
+  - CPU sets mcause = 11 (ECALL) or 3 (EBREAK) or whatever.
+  - CPU sets PC = mtvec (the "trap handler" address, like an interrupt
+    vector in x86 - a pointer to the handler code).
+  - IF/ID and ID/EX flushed - the wrong-path instructions are discarded.
+
+The handler then runs. To return, software executes MRET:
+  - PC = mepc (jump back to where we were)
+  - mstatus restored (MIE/MPIE swap)
+  - Flush again.
+
+In trap_test.s: set mtvec -> handler, do ecall -> handler prints 'T',
+handler increments mepc by 4 (skip ecall), MRET back to main, main prints
+'D' and '\n'. Output: "TD\n".
+
+================================================================================
+11. WHY THESE DESIGN DECISIONS?
+================================================================================
+
+  SystemVerilog (not plain Verilog) - cleaner syntax, works in Yosys + OpenLane.
+
+  5-stage pipeline - classic choice. Enough parallelism to be fast, simple
+                     enough to implement hazards correctly.
+
+  Harvard architecture - no memory conflict in pipeline. Simple addressing.
+
+  No caches (v1) - caches add huge complexity. Get CPU working first.
+                   SRAM macros are a future step.
+
+  No floats (v1) - F extension is its own project (IEEE-754, NaNs, rounding).
+                   Embedded use rarely needs floats.
+
+  No C extension (v1) - C extension (16-bit compressed instructions) changes
+                        the whole front end. Not needed for correctness.
+
+  FF-based regfile/dmem (v1) - simplicity. Area cost is real (65% of cells)
+                               but manageable for a small core.
+
+  Combinational muldiv for simulation - simple to write, correct. For P&R
+                                        it's stubbed because the 64x64
+                                        multipliers + 32-bit divider are ~40k
+                                        gates and destroy area/timing.
+
+  Yosys + SKY130 + OpenLane 2 - all open-source, no licenses. Same flow
+                                that open silicon projects (Tiny Tapeout, etc.)
+                                use.
+
+================================================================================
+12. THE TOOLCHAIN - WHAT EACH TOOL DOES
+================================================================================
+
+  tools/asm.py - Python assembler. Text -> 32-bit instruction numbers.
+                Two passes: first finds label addresses, then encodes.
+
+  iverilog - Icarus Verilog simulator. Runs the design at logic level,
+             checks correctness (your testbenches use this).
+
+  vvp - runs the compiled sim output.
+
+  yosys - synthesis: translates SystemVerilog into gates + FFs. Maps to
+          SKY130 standard cells.
+
+  SKY130 PDK - the "process design kit" for SkyWater 130 nm. Contains
+               actual cell definitions (AND gate, DFF, etc.), their timing,
+               their physical size.
+
+  OpenSTA - static timing analysis. Checks if signals arrive in time.
+
+  OpenLane 2 (Docker) - the full P&R flow. Runs Yosys + OpenROAD + Magic
+                        (DRC) + netgen (LVS) + KLayout (viewer) + OpenSTA.
+
+  OpenROAD - place and route. Decides where each cell goes, draws metal wires.
+
+  KLayout - GDSII viewer. Opens the final layout file.
+
+================================================================================
+13. WHAT THE FINAL RESULTS MEAN
+================================================================================
+
+  Die area: 0.280 mm^2 (524 x 535 um) - a square ~0.5 mm on a side.
+            Smaller than a grain of rice.
+
+  Cells: 17,833 standard cells (2,885 FFs + 6,445 comb + buffers/diodes/etc.)
+         Plus 13,500 fill cells and 3,705 tap cells (for power delivery).
+
+  Wirelength: 51.6 cm of metal on this tiny chip. Routed with 104,984 vias.
+
+  DRC: 0 errors. Design rules satisfied.
+
+  LVS: circuits match uniquely. Layout = schematic, device by device.
+
+  Antenna: 35 nets flagged. Metal accumulated charge can damage gates.
+           Diodes help; not enough inserted yet.
+
+  Setup timing at 50 MHz:
+    tt corner (typical, 25C, 1.80V): +4.73 ns PASS
+    ff corner (fast, -40C, 1.95V):  +9.06 ns PASS
+    ss corner (slow, 100C, 1.60V):  -5.76 ns FAIL
+
+  The slow corner fails. Why? The EX-stage path from a register through
+  the forwarding muxes, ALU mux, ALU, back to the next register is 25.8 ns
+  at slow corner. 20 ns clock can't fit 25.8 ns.
+
+  At 30 ns: ss was still -1.17 ns (would need ~32 ns / 31 MHz to close).
+  That 32 ns is the realistic ceiling for this design on SKY130.
+
+  Hold timing: passes at all corners. +0.33 ns at tt, +0.12 ns at ff, +0.90 ns at ss.
+
+  Power: 11.75 mW total (50 MHz, vectorless estimate):
+         8.84 mW internal + 2.90 mW switching + 0.21 uW leakage.
+
+================================================================================
+14. THE FOUR THINGS MOST PEOPLE GET WRONG
+================================================================================
+
+  1. "It's called a CPU so it must be complex." No. It's a small machine
+     that does five simple things every cycle. Complexity comes from scale
+     (caches, branches, parallelism, out-of-order).
+
+  2. "The pipeline is just running five copies of the CPU." No. Five
+     different instructions sit in five different stages. Each instruction
+     still takes 5 cycles to complete. Throughput is high; latency is 5.
+
+  3. "If timing fails, the design is wrong." No. Timing failure means the
+     clock is too fast for that specific corner. The design is correct; it
+     just needs a slower clock or a deeper pipeline.
+
+  4. "Antenna violation means the chip is broken." No. It means some wires
+     are long enough to accumulate charge during manufacturing, which can
+     damage gates. Fixable by inserting diodes (which we didn't do enough
+     of). Not a logic correctness issue.
+
+================================================================================
+15. WHAT MAKES THIS PROJECT IMPRESSIVE (HONEST VERSION)
+================================================================================
+
+  - Full 5-stage pipelined RV32IM + Zicsr with correct hazard handling.
+  - Every module verified in isolation + 13 testbenches + ~107 checks.
+  - Real programs run: sum 1..10, Fibonacci over UART, UART echo, CSR
+    cycle counter (exactly 400 cycles), trap handler.
+  - Two-pass assembler written from scratch.
+  - Complete physical flow: synthesis, timing analysis, place & route,
+    DRC, LVS, GDS layout.
+  - DRC 0 errors, LVS uniquely matched (LVS matched = layout is device-for-
+    device the same as the schematic).
+  - Two P&R runs (50 MHz and 33 MHz) with honest timing corners reported.
+
+  What it does NOT have:
+  - No caches, no SRAM macros (regfile/dmem are FFs)
+  - No MMU, no user mode
+  - No interrupts (traps only)
+  - No floating point
+  - No A/C extensions
+  - M-extension not in the physical design (stubbed for P&R)
+  - Antenna violations not fully fixed
+
+================================================================================
+16. WHAT A REAL ENGINEER WOULD ASK 
+================================================================================
+
+  Q: Why is the slow corner failing?
+  A: Long combinational path in EX (regfile read -> forward -> ALU -> EX/MEM).
+     25.8 ns at ss vs 20 ns clock budget. Would need deeper pipeline or
+     SRAM macros to fix.
+
+  Q: Why did i stub the M-extension for P&R?
+  A: Real muldiv has 64x64 multipliers and a 32-bit combinational divider.
+     That's ~40k gates and dominates timing. Iterative divider is the
+     right architecture - next project.
+
+  Q: Why FF-based memory instead of SRAM?
+  A: Simplicity for first version. FFs are portable (no macro dependency).
+     SRAM macros would save ~30% area and reduce the regfile read mux
+     depth, which is the ss timing bottleneck. Future work.
+
+  Q: DRC 0 but antenna fails - is the design correct?
+  A: Logic correct - LVS proves layout = schematic. Antenna is a
+     manufacturing quality issue - long wires can discharge through gates
+     during fab. Fixable by more diodes; not a logic bug.
+
+  Q: Why 32 bits? Why not 64?
+  A: RV32 is the smallest useful RISC-V. Fits easily in 32-bit math.
+     RV64 would double every datapath, register, memory. Not needed for
+     a toy CPU. Also RV32 is what most educational and small embedded
+     cores use.
+
+  Q: How did i verify it works?
+  A: 13 testbenches, ~107 checks. Each module tested in isolation (ALU
+     gets 13 checks, decoder 35, etc.) then integration tests: single-
+     cycle CPU runs branch loop (x1=55); pipeline runs same program
+     and gets same result; M-extension, UART TX/RX, CSR cycle count,
+     trap handler all verified. Correctness is proven, not assumed.
+
+  Q: What's the Fmax?
+  A: 50 MHz at typical (tt) and fast (ff) corners. ~31 MHz at slow
+     corner (ss, 100C, 1.60V). Design closes 50 MHz typical but not ss.
+
+================================================================================
+EOF
+echo "Wrote docs/concepts.txt"
+wc -l /mnt/c/oh/riscv-core/docs/concepts.txt
