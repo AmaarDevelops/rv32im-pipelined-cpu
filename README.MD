@@ -226,7 +226,7 @@ opcodes return 0 in the layout. Simulation still uses the full `muldiv`.
 
 ### Layout screenshot
 
-![Layout (KLayout)](docs/figures/layout_klayout.png)
+![Layout (KLayout)](docs/figures/layout_klayout.webp)
 
 The GDS (`pnr/runs/*/final/gds/cpu_pipe.gds`) is 35 MB and excluded from git
 (see `.gitignore`); attach it as a GitHub Release asset if you want it public.
