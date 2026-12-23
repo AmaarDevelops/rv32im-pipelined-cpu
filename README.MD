@@ -157,7 +157,7 @@ GTKWave trace of the single-cycle branch loop (sum 1..10), showing dbg_x1 climbi
 0x37 (55), dbg_x2 counting to 0x0b (11), PC looping 0x0c -> 0x10 -> 0x14, and halt
 asserting at 0x18:
 
-![Branch loop waveform](docs/waveforms/branch_loop.png)
+![Branch loop waveform](docs/waveforms/branch_loop.PNG)
 
 ---
 
