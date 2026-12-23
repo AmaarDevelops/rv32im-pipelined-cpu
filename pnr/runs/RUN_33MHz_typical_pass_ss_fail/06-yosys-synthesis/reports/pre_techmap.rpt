@@ -1,0 +1,46 @@
+203. Printing statistics.
+
+=== cpu_pipe ===
+
+   Number of wires:               6254
+   Number of wire bits:           9612
+   Number of public wires:         146
+   Number of public wire bits:    3370
+   Number of ports:                  9
+   Number of port bits:             54
+   Number of memories:               0
+   Number of memory bits:            0
+   Number of processes:              0
+   Number of cells:               9438
+     $_ANDNOT_                    1383
+     $_AND_                        107
+     $_DFFE_PN0N_                   57
+     $_DFFE_PN0P_                  318
+     $_DFFE_PP_                   2272
+     $_DFF_PN0_                    300
+     $_DFF_PN1_                      2
+     $_MUX_                       3078
+     $_NAND_                       230
+     $_NOR_                        272
+     $_NOT_                        191
+     $_ORNOT_                      105
+     $_OR_                         757
+     $_XNOR_                        79
+     $_XOR_                        287
+
+   Area for cell type $_NOT_ is unknown!
+   Area for cell type $_AND_ is unknown!
+   Area for cell type $_NAND_ is unknown!
+   Area for cell type $_OR_ is unknown!
+   Area for cell type $_NOR_ is unknown!
+   Area for cell type $_XOR_ is unknown!
+   Area for cell type $_XNOR_ is unknown!
+   Area for cell type $_ANDNOT_ is unknown!
+   Area for cell type $_ORNOT_ is unknown!
+   Area for cell type $_MUX_ is unknown!
+   Area for cell type $_DFFE_PP_ is unknown!
+   Area for cell type $_DFF_PN0_ is unknown!
+   Area for cell type $_DFF_PN1_ is unknown!
+   Area for cell type $_DFFE_PN0N_ is unknown!
+   Area for cell type $_DFFE_PN0P_ is unknown!
+

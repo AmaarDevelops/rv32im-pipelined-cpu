@@ -1,0 +1,1 @@
+yosys -y /nix/store/ss2cw3sxbrwwx9jl0rrppbw4kgcmgi2n-python3-3.11.9-env/lib/python3.11/site-packages/openlane/scripts/pyosys/synthesize.py -- --config-in /work/runs/RUN_2026-12-22_08-59-45/06-yosys-synthesis/config.json --extra-in /work/runs/RUN_2026-12-22_08-59-45/06-yosys-synthesis/extra.json --output /work/runs/RUN_2026-12-22_08-59-45/06-yosys-synthesis/cpu_pipe.nl.v

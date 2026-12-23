@@ -1,0 +1,42 @@
+209. Printing statistics.
+
+=== cpu_pipe ===
+
+   Number of wires:               8901
+   Number of wire bits:          12259
+   Number of public wires:         146
+   Number of public wire bits:    3370
+   Number of ports:                  9
+   Number of port bits:             54
+   Number of memories:               0
+   Number of memory bits:            0
+   Number of processes:              0
+   Number of cells:              12085
+     $_ANDNOT_                    1383
+     $_AND_                        107
+     $_MUX_                       5725
+     $_NAND_                       230
+     $_NOR_                        272
+     $_NOT_                        191
+     $_ORNOT_                      105
+     $_OR_                         757
+     $_XNOR_                        79
+     $_XOR_                        287
+     sky130_fd_sc_hd__dfrtp_2      675
+     sky130_fd_sc_hd__dfstp_2        2
+     sky130_fd_sc_hd__dfxtp_2     2272
+
+   Area for cell type $_NOT_ is unknown!
+   Area for cell type $_AND_ is unknown!
+   Area for cell type $_NAND_ is unknown!
+   Area for cell type $_OR_ is unknown!
+   Area for cell type $_NOR_ is unknown!
+   Area for cell type $_XOR_ is unknown!
+   Area for cell type $_XNOR_ is unknown!
+   Area for cell type $_ANDNOT_ is unknown!
+   Area for cell type $_ORNOT_ is unknown!
+   Area for cell type $_MUX_ is unknown!
+
+   Chip area for module '\cpu_pipe': 66114.659200
+     of which used for sequential elements: 66114.659200 (100.00%)
+

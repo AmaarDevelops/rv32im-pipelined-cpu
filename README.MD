@@ -1,10 +1,11 @@
-# RV32IM + Zicsr Pipelined CPU (SystemVerilog)
+# RV32IM + Zicsr Pipelined CPU (SystemVerilog -> SKY130 GDSII)
 
 A from-scratch RISC-V RV32I + RV32M + Zicsr processor written in synthesizable
 SystemVerilog, with a single-cycle baseline, a 5-stage pipelined implementation,
 memory-mapped UART TX/RX, a CSR file with 64-bit mcycle counter, trap handling
 (ecall/ebreak/mret + mtvec/mepc/mcause/mstatus/mtval), a two-pass assembler,
-and a full verification suite using Icarus Verilog.
+full verification suite in Icarus Verilog, and a **complete physical design flow**
+(Yosys -> SkyWater SKY130 -> OpenLane 2 / OpenROAD -> GDSII).
 
 No external IP cores. Every module is verified individually and then integrated.
 
@@ -30,7 +31,7 @@ WB  -> writeback mux, regfile write
 - RV32I base integer: add/sub/and/or/xor/sll/srl/sra/slt/sltu, immediate
   variants, lui, auipc, lw, sw, beq/bne/blt/bge/bltu/bgeu, jal, jalr
 - RV32M multiply/divide: mul, mulh, mulhsu, mulhu, div, divu, rem, remu
-  (including divide-by-zero and signed-overflow spec edge cases)
+  (simulation only; stubbed for P&R -- see Timing notes)
 - Zicsr: csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci
 - Trap instructions: ecall, ebreak, mret
 
@@ -85,12 +86,13 @@ On `mret` in EX:
 | `rtl/alu.sv` | 32-bit ALU: 10 operations, zero flag |
 | `rtl/regfile.sv` | 32 x 32-bit register file, x0 hardwired zero, debug aliases |
 | `rtl/decoder.sv` | RV32I + RV32M + Zicsr + trap instruction decoder |
-| `rtl/muldiv.sv` | Combinational RV32M multiply/divide unit |
+| `rtl/muldiv.sv` | Combinational RV32M multiply/divide unit (simulation) |
 | `rtl/csr_file.sv` | CSR file + 64-bit mcycle + trap CSRs |
 | `rtl/dmem.sv` | 64 x 32-bit data memory |
 | `rtl/imem.sv` | Generated instruction ROM (see Toolchain) |
 | `rtl/cpu.sv` | Single-cycle RV32I CPU |
 | `rtl/cpu_pipe.sv` | 5-stage pipelined RV32IM + Zicsr + traps + UART CPU |
+| `syn/muldiv_stub.sv` | STA/P&R-only stub: muldiv returns 0 (shrinks area/timing) |
 
 ---
 
@@ -107,7 +109,7 @@ mstatus, mtval, mhartid`), `#`/`//`/`;` comments. Quote-aware tokenizer.
 
 `la rd, label` expands to PC-relative `auipc` + `addi` (2 words).
 
-It generates `rtl/imem.sv` directly and prints a listing.
+Generates `rtl/imem.sv` directly and prints a listing.
 
 ```bash
 python3 tools/asm.py examples/sum1to10.s -o rtl/imem.sv --hex sum.hex
@@ -147,7 +149,7 @@ All tests compile and run with Icarus Verilog 12 (`-g2012`).
 | `tb_cpu_csr.sv` | 2 | `cycle` CSR delta over a 100-iteration loop == 400 cycles |
 | `tb_cpu_trap.sv` | 2 | `ecall` -> mtvec handler prints 'T', `mret` -> main prints "D\n" |
 
-Total: ~102 individual checks passing.
+Total: ~107 individual checks passing.
 
 ### Waveform proof
 
@@ -159,9 +161,99 @@ asserting at 0x18:
 
 ---
 
-## Yosys synthesis (single-cycle baseline)
+## Physical design (OpenLane 2 / sky130A)
 
-Synthesized with Yosys 0.52 (`synth -top cpu; stat`):
+The full flow was run in Docker via OpenLane 2.3.10 with the SkyWater 130 nm high-density
+standard-cell library (`sky130_fd_sc_hd`, typical/max/min corners from the PDK).
+
+Two runs were completed (config and results under `pnr/`):
+
+| Run | Clock | Die area | Cells | DRC | LVS | Antenna |
+|---|---|---|---:|---|---|---|
+| `RUN_50MHz_typical_pass_ss_fail` | 20.0 ns (50 MHz) | 280,389 um^2 (0.280 mm^2) | 17,833 stdcells | 0 | unique | 35 nets / 40 pins |
+| `RUN_33MHz_typical_pass_ss_fail` | 30.0 ns (33.3 MHz) | 280,389 um^2 (0.280 mm^2) | 29,237 stdcells | 0 | unique | 29 nets / 32 pins |
+
+Key physical numbers (50 MHz run):
+- Die: 524.185 x 534.905 um -> **0.280 mm^2**
+- Core utilization ~65%
+- Sequential cells: 2,885 flip-flops
+- Routed wirelength: 515,718 um (~51.6 cm)
+- Vias: 104,984 (all single-cut)
+- Power (vectorless, tt 25C 1.80V, 50 MHz): 11.75 mW total
+  (8.84 mW internal, 2.90 mW switching, 0.21 uW leakage)
+- **DRC: 0 errors**
+- **LVS: circuits match uniquely** (14,003 devices / 13,872 nets, layout vs schematic)
+- Antenna: 35 nets / 40 pins flagged (270 diodes inserted; antenna fix incomplete)
+
+### Timing results (post-route, with real wire parasitics)
+
+Setup slack at 20 ns (50 MHz), per corner:
+
+| Corner | Setup WNS | Hold WNS |
+|---|---:|---:|
+| `nom_tt_025C_1v80` (typical) | **+4.73 ns** | +0.33 ns |
+| `nom_ff_n40C_1v95` (fast) | **+9.06 ns** | +0.12 ns |
+| `nom_ss_100C_1v60` (slow) | **-5.76 ns** | +0.90 ns |
+
+At 30 ns (33.3 MHz), same corners:
+
+| Corner | Setup WNS |
+|---|---:|
+| tt | +12.06 ns |
+| ff | +16.71 ns |
+| ss | -1.17 ns |
+
+**The honest conclusion**: 50 MHz closes at typical and fast corners. The slow corner
+(100 C, 1.60 V) misses setup at both 20 ns and 30 ns, and needs about 32 ns (~31 MHz)
+to close. Register-to-register worst slack at ss is -1.94 ns at 20 ns -- the
+combinational EX path (`rs1_val_ex / rs2_val_ex -> forward muxes -> alu_a_sel mux
+-> ALU -> EX/MEM`) is the bottleneck. OpenLane's resizer already upsized cells
+(3,960 timing-repair buffers + 2,586 hold buffers) and could not close ss; the
+path cannot be shrunk by resizing alone. Closing 50 MHz at ss would require a
+deeper pipeline (split EX into EX1/EX2) or SRAM macros for regfile/dmem to
+remove the 31:1 read-mux cone.
+
+### M-extension stubbed for P&R
+
+The real `rtl/muldiv.sv` implements 64x64 multipliers and a 32-bit combinational
+divider in one cycle. It is functionally correct (verified in simulation) but its
+gate count is ~40k cells and its combinational path dominates synthesis runtime
+and area. For P&R, `syn/muldiv_stub.sv` (returns 0) is used instead. A multi-cycle
+iterative divider/multiplier is the correct architecture and is on the roadmap.
+
+The `muldiv` stub changes no RV32I/Zicsr/trap instruction; only the 8 M-extension
+opcodes return 0 in the layout. Simulation still uses the full `muldiv`.
+
+### Layout screenshot
+
+![Layout (KLayout)](docs/figures/layout_klayout.png)
+
+The GDS (`pnr/runs/*/final/gds/cpu_pipe.gds`) is 35 MB and excluded from git
+(see `.gitignore`); attach it as a GitHub Release asset if you want it public.
+
+### How to reproduce the P&R
+
+```bash
+cd pnr
+docker run --rm -it \
+  -v "$HOME":"$HOME" \
+  -v "$HOME/.volare":"$HOME/.volare" \
+  -v "$(pwd)":/work \
+  -e PDK_ROOT="$HOME/.volare" \
+  -e PDK=sky130A \
+  -w /work \
+  ghcr.io/efabless/openlane2:2.3.10 \
+  openlane config.json
+```
+
+`pnr/config.json` holds the final configuration (30 ns, diode strategy 4).
+`pnr/runs/RUN_*/final/metrics.json` holds all the raw numbers quoted above.
+
+---
+
+## Yosys synthesis (single-cycle baseline, generic cells)
+
+Synthesized with **Yosys 0.52** (`synth -top cpu; stat`) -- no PDK, pre-P&R check:
 
 | Block | Cells | Flip-flops |
 |---|---:|---:|
@@ -173,12 +265,11 @@ Synthesized with Yosys 0.52 (`synth -top cpu; stat`):
 | `cpu` glue | 827 | 32 (PC) |
 | **Total** | **9,874** | **3,072** |
 
-CHECK pass: 0 problems. Dominant cell type is $_MUX_ (4,412), expected for the
-31:1 regfile read muxes and 64:1 dmem read mux.
+CHECK pass: 0 problems.
 
 ---
 
-## How to run
+## How to run (simulation)
 
 Requires `iverilog` and `vvp` (Icarus Verilog 12+) and `python3`.
 
@@ -284,19 +375,37 @@ riscv-core/
 │   ├── uart_echo.s
 │   ├── csr_test.s
 │   └── trap_test.s
+├── syn/
+│   ├── muldiv_stub.sv
+│   ├── cpu_pipe_sky130.v
+│   ├── cpu_pipe.sdc
+│   ├── sta.tcl
+│   ├── area.rpt
+│   └── sta_report.txt
+├── pnr/
+│   ├── config.json
+│   ├── src/             # copies of RTL + muldiv_stub for P&R
+│   └── runs/
+│       ├── RUN_50MHz_typical_pass_ss_fail/
+│       └── RUN_33MHz_typical_pass_ss_fail/
 ├── sim/                 # build artifacts (ignored)
 ├── docs/
-│   └── waveforms/
-│       └── branch_loop.png
+│   ├── waveforms/
+│   │   └── branch_loop.png
+│   └── figures/
+│       └── layout_klayout.png
 ├── .gitignore
 └── README.md
 ```
 
 ---
 
-## Next steps / roadmap
+## Roadmap
 
-- [ ] External interrupt input (mip/mie, mret restores state)
+- [ ] Iterative multi-cycle muldiv (removes the combinational divider; enables M in P&R)
+- [ ] External interrupt + timer (`mip`/`mie`, MTI/MEI, trap cause `0x80000007`/`0x8000000B`)
+- [ ] Real-baud UART TX/RX (16x oversampling, baud divider)
 - [ ] Tiny direct-mapped instruction cache
-- [ ] Static branch predictor (not-taken / backward-taken)
-- [ ] Synthesize + place & route with SkyWater SKY130 + OpenROAD
+- [ ] Static branch predictor (backward taken, forward not taken) + resolve in ID
+- [ ] GPIO + small address-decoder bus (SoC-level)
+- [ ] SRAM macros for regfile/dmem to close 50 MHz at slow corner
