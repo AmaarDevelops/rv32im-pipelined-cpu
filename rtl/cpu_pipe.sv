@@ -282,7 +282,7 @@ module cpu_pipe (
     logic [13:0] uart_word;
 
     assign uart_word = alu_result_ex_mem[15:2];
-    assign is_uart_mem = (alu_result_ex_mem[31:16] == 16'hFFFF);
+    assign is_uart_mem = (alu_result_ex_mem[31:4] == 28'hFFFF000);
     assign dmem_we_eff = mem_write_ex_mem && !is_uart_mem;
 
     assign uart_we    = ex_mem_valid && mem_write_ex_mem && is_uart_mem;
