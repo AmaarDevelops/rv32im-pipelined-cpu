@@ -1,16 +1,6 @@
 #!/usr/bin/env python3
 """
 Differential fuzzer for RV32IM CPU.
-
-For each iteration:
-  1. Generate a random RV32IM program (fuzz/gen.py)
-  2. Assemble it (tools/asm.py) -> hex
-  3. Write hex to sim/fuzz_test.hex
-  4. Run RTL (vvp sim/fuzz.out) -> parse final state
-  5. Run golden model (fuzz/golden.py)
-  6. Compare: 31 registers + 64 dmem words
-
-If mismatch -> save the failing test and report.
 """
 import argparse
 import os
@@ -30,7 +20,6 @@ from gen import gen_program
 
 
 def compile_once():
-    """Compile sim/fuzz.out once using fuzz/imem_fuzz.sv instead of rtl/imem.sv."""
     out = os.path.join(SIM, 'fuzz.out')
     srcs = [
         os.path.join(RTL, 'alu.sv'),
@@ -48,7 +37,6 @@ def compile_once():
 
 
 def run_rtl(words):
-    """Write hex, run vvp, parse state. Returns (regs, mem) or None on timeout."""
     hex_path = os.path.join(SIM, 'fuzz_test.hex')
     with open(hex_path, 'w') as f:
         for w in words:
@@ -109,6 +97,10 @@ def main():
     timeouts = 0
     mismatches_count = 0
 
+    agg_opcodes = {}
+    agg_edges = {}
+    agg_reg_writes = {}
+
     for it in range(args.iters):
         asm_text, seed_i = gen_program(rng)
         asm_path = os.path.join(fail_dir, 'latest.s')
@@ -134,6 +126,13 @@ def main():
         golden = RV32(words)
         golden.run(max_instructions=10000)
 
+        for k, v in golden.cov_opcodes.items():
+            agg_opcodes[k] = agg_opcodes.get(k, 0) + v
+        for k, v in golden.cov_edges.items():
+            agg_edges[k] = agg_edges.get(k, 0) + v
+        for k, v in golden.cov_reg_writes.items():
+            agg_reg_writes[k] = agg_reg_writes.get(k, 0) + v
+
         mismatches = compare(rtl_regs, rtl_mem, golden)
         if mismatches:
             mismatches_count += 1
@@ -150,6 +149,43 @@ def main():
             passed += 1
 
     print(f'\nSummary: {passed} passed, {timeouts} timeouts, {mismatches_count} mismatches (out of {args.iters})')
+
+    print('\n=== Coverage summary ===')
+    expected = [
+        ('LUI', 0x37, 0, 0), ('AUIPC', 0x17, 0, 0),
+        ('JAL', 0x6F, 0, 0), ('JALR', 0x67, 0, 0),
+        ('BEQ', 0x63, 0, 0), ('BNE', 0x63, 1, 0), ('BLT', 0x63, 4, 0),
+        ('BGE', 0x63, 5, 0), ('BLTU', 0x63, 6, 0), ('BGEU', 0x63, 7, 0),
+        ('LW', 0x03, 2, 0), ('SW', 0x23, 2, 0),
+        ('ADDI', 0x13, 0, 0), ('SLTI', 0x13, 2, 0), ('SLTIU', 0x13, 3, 0),
+        ('XORI', 0x13, 4, 0), ('ORI', 0x13, 6, 0), ('ANDI', 0x13, 7, 0),
+        ('SLLI', 0x13, 1, 0), ('SRLI', 0x13, 5, 0), ('SRAI', 0x13, 5, 1),
+        ('ADD', 0x33, 0, 0), ('SUB', 0x33, 0, 0x20),
+        ('SLL', 0x33, 1, 0), ('SLT', 0x33, 2, 0), ('SLTU', 0x33, 3, 0),
+        ('XOR', 0x33, 4, 0), ('SRL', 0x33, 5, 0), ('SRA', 0x33, 5, 0x20),
+        ('OR', 0x33, 6, 0), ('AND', 0x33, 7, 0),
+        ('MUL', 0x33, 0, 0x01), ('MULH', 0x33, 1, 0x01),
+        ('MULHSU', 0x33, 2, 0x01), ('MULHU', 0x33, 3, 0x01),
+        ('DIV', 0x33, 4, 0x01), ('DIVU', 0x33, 5, 0x01),
+        ('REM', 0x33, 6, 0x01), ('REMU', 0x33, 7, 0x01),
+    ]
+    hit = 0
+    missed = []
+    for name, opc, f3, f7 in expected:
+        if (opc, f3, f7) in agg_opcodes:
+            hit += 1
+        else:
+            missed.append(name)
+    print(f'Instruction coverage: {hit}/{len(expected)} ({100.0*hit/len(expected):.1f}%)')
+    if missed:
+        print(f'  MISSED: {", ".join(missed)}')
+    print()
+    print('Edge cases:')
+    for k in sorted(agg_edges):
+        print(f'  {k}: {agg_edges[k]}')
+    print()
+    print(f'Registers written: {len(agg_reg_writes)}/31')
+
     return 0 if passed == args.iters else 1
 
 

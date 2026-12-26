@@ -1,35 +1,35 @@
-# fuzz seed=1363349907
-addi x1, x0, -22
-addi x2, x0, 31
-addi x3, x0, -31
-addi x4, x0, -27
-addi x5, x0, 1
-addi x6, x0, 2
-addi x7, x0, -48
-addi x8, x0, -97
-addi x9, x0, -49
-addi x10, x0, -79
-addi x11, x0, -32
-addi x12, x0, 9
-addi x13, x0, 94
-addi x14, x0, 44
-addi x15, x0, 66
-addi x16, x0, -19
-addi x17, x0, 59
-addi x18, x0, 65
-addi x19, x0, 28
-addi x20, x0, -81
-addi x21, x0, -85
-addi x22, x0, 50
-addi x23, x0, -67
-addi x24, x0, -29
-addi x25, x0, -13
-addi x26, x0, -86
-addi x27, x0, -65
-addi x28, x0, 95
-addi x29, x0, -59
-addi x30, x0, -100
-addi x31, x0, 4
+# fuzz seed=914956011
+addi x1, x0, -59
+addi x2, x0, -89
+addi x3, x0, 27
+addi x4, x0, -33
+addi x5, x0, 72
+addi x6, x0, 74
+addi x7, x0, -84
+addi x8, x0, -18
+addi x9, x0, -64
+addi x10, x0, -97
+addi x11, x0, 35
+addi x12, x0, -100
+addi x13, x0, 50
+addi x14, x0, 40
+addi x15, x0, 64
+addi x16, x0, 25
+addi x17, x0, 55
+addi x18, x0, -91
+addi x19, x0, -41
+addi x20, x0, 77
+addi x21, x0, 7
+addi x22, x0, 76
+addi x23, x0, 26
+addi x24, x0, -53
+addi x25, x0, 71
+addi x26, x0, 63
+addi x27, x0, -18
+addi x28, x0, -100
+addi x29, x0, -98
+addi x30, x0, 53
+addi x31, x0, -20
 sw x0, 0(x0)
 sw x0, 4(x0)
 sw x0, 8(x0)
@@ -94,41 +94,51 @@ sw x0, 240(x0)
 sw x0, 244(x0)
 sw x0, 248(x0)
 sw x0, 252(x0)
-sw x2, -88(x30)
-mulhsu x28, x21, x0
-divu x9, x3, x3
-sw x2, -60(x11)
-bne x7, x10, 8
-addi x25, x0, 50
-addi x24, x0, 4
-lw x21, 164(x20)
-sw x10, 24(x12)
-slt x22, x28, x5
-addi x1, x5, 930
-jal x31, 8
-addi x29, x0, -24
-addi x9, x0, -9
-xor x9, x21, x9
-srl x14, x5, x28
-sw x17, 212(x5)
-blt x3, x3, 8
-addi x9, x0, -3
-addi x27, x0, 35
-andi x2, x8, -566
-lw x19, -164(x29)
-lw x14, -32(x2)
-lw x30, 64(x0)
-bge x4, x16, 8
-addi x30, x0, 38
-addi x26, x0, -30
-jal x17, 8
-addi x29, x0, -20
-addi x10, x0, 3
-slti x10, x2, 1437
-sw x22, 28(x17)
-sw x6, 184(x23)
-lw x14, -232(x14)
-blt x27, x12, 8
-addi x19, x0, 3
-addi x7, x0, -28
+auipc x16, 0xcc3e9
+auipc x20, 0
+jalr x13, 16(x20)
+addi x5, x0, -7
+addi x28, x0, 43
+jal x5, 8
+addi x14, x0, 41
+addi x26, x0, -9
+sw x7, 172(x14)
+auipc x12, 0
+jalr x9, 16(x12)
+addi x31, x0, 26
+addi x22, x0, 12
+auipc x1, 0xb9950
+add x29, x28, x27
+slli x30, x27, 3
+beq x17, x5, 8
+addi x25, x0, 42
+addi x1, x0, -48
+mulh x6, x10, x5
+lw x3, -20(x26)
+sw x19, 36(x6)
+bltu x8, x7, 8
+addi x14, x0, -8
+addi x16, x0, -9
+auipc x5, 0
+jalr x13, 16(x5)
+addi x11, x0, -29
+addi x11, x0, 5
+and x23, x8, x8
+auipc x5, 0
+jalr x3, 16(x5)
+addi x19, x0, -22
+addi x20, x0, 14
+slti x30, x12, -1307
+bgeu x5, x11, 8
+addi x13, x0, 36
+addi x5, x0, 44
+sw x15, -4(x4)
+mulhu x3, x11, x21
+srli x3, x6, 10
+lw x2, 172(x16)
+blt x2, x1, 8
+addi x15, x0, 23
+addi x23, x0, 3
+sltiu x14, x20, -593
+lui x15, 0xe7ea6
 jal x0, 0
